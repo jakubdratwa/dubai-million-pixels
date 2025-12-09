@@ -1,0 +1,53 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  fields    Field[]
+  purchases Purchase[]
+
+  @@map("users")
+}
+
+model Field {
+  id          Int      @id @default(autoincrement())
+  ownerId     String?
+  coordinates Json     // FieldCoordinates type
+  customName  String?
+  websiteLink String?
+  description String?  @db.VarChar(100)
+  imageUrl    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner User? @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+
+  @@index([ownerId])
+  @@map("fields")
+}
+
+model Purchase {
+  id        String   @id @default(cuid())
+  userId    String
+  fieldIds  Int[]
+  amount    Float
+  status    String   // "pending" | "completed" | "simulated"
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("purchases")
+}
+
