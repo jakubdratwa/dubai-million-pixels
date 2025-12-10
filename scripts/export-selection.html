@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Export Field Selection</title>
+    <script>
+        // Run this in browser console on the main page to export selection
+        function exportSelection() {
+            const selectedFieldsDiv = document.querySelector('[class*="text-3xl"]');
+            if (selectedFieldsDiv) {
+                const count = selectedFieldsDiv.textContent;
+                console.log('Number of selected fields:', count);
+            }
+            
+            // This needs to be run in the browser console on the actual page
+            // because we need access to the React state
+            console.log('Run this in browser console on main page:');
+            console.log('copy(JSON.stringify(Array.from(document.querySelectorAll("canvas"))[0].__reactProps$... // get selectedFields from React state))');
+        }
+    </script>
+</head>
+<body>
+    <h1>Instructions to save your selection:</h1>
+    <ol>
+        <li>Open browser console (F12)</li>
+        <li>Take a screenshot of your current selection (already done!)</li>
+        <li>Note down the number: 394 fields</li>
+    </ol>
+    <p>We'll need to reseed the database with proper row/col data, then you can recreate your selection.</p>
+</body>
+</html>
+

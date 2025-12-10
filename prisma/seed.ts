@@ -9,11 +9,11 @@ async function main() {
   console.log('🌱 Starting database seed...')
 
   // Load Dubai boundary
-  const boundaryPath = path.join(process.cwd(), 'public', 'data', 'dubai-boundary.geojson')
+  const boundaryPath = path.join(process.cwd(), 'public', 'data', 'dubai-boundary-detailed.geojson')
   const boundaryData = JSON.parse(fs.readFileSync(boundaryPath, 'utf-8'))
   const dubaiBoundary = boundaryData.features[0]
 
-  console.log('📍 Loaded Dubai boundary data')
+  console.log('📍 Loaded Dubai boundary data with detailed coastline')
 
   // Generate field grid (100x100 = 10,000 fields)
   console.log('🗺️  Generating field grid...')
@@ -58,6 +58,8 @@ async function main() {
   console.log('💾 Saving fields to JSON file...')
   const fieldsData = gridCells.map(cell => ({
     id: cell.id,
+    row: cell.row,
+    col: cell.col,
     coordinates: cell.bounds
   }))
   

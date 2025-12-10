@@ -5,6 +5,8 @@ import { Field, FieldCoordinates } from "@/types"
 import { useAuth } from "./SimpleAuthProvider"
 import { PaymentModal } from "./PaymentModal"
 import { FieldInfoModal } from "./FieldInfoModal"
+import { SelectionExport } from "./SelectionExport"
+import { calculateAvailableFields, isBorderField } from "@/lib/field-availability"
 import toast from "react-hot-toast"
 import { ShoppingCart, X, ZoomIn, ZoomOut } from "lucide-react"
 
@@ -12,14 +14,17 @@ interface DubaiMapProps {}
 
 function MapContent() {
   const { user } = useAuth()
-  const [allFields, setAllFields] = useState<any[]>([]) // Wszystkie pola z współrzędnymi
+  const [allFields, setAllFields] = useState<any[]>([]) // Wszystkie pola z współrzędnymi (wszystkie dostępne do kupienia)
+  const [allFieldIds, setAllFieldIds] = useState<Set<number>>(new Set()) // Set of all field IDs for quick lookup
   const [ownedFields, setOwnedFields] = useState<Field[]>([]) // Pola z właścicielami
   const [selectedFields, setSelectedFields] = useState<number[]>([])
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false)
   const [selectedFieldForInfo, setSelectedFieldForInfo] = useState<Field | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [dubaiBoundary, setDubaiBoundary] = useState<any>(null)
+  const [dubaiFeatures, setDubaiFeatures] = useState<any[]>([])
   const [loadedImages, setLoadedImages] = useState<Map<string, HTMLImageElement>>(new Map())
+  const [dubaiMapImage, setDubaiMapImage] = useState<HTMLImageElement | null>(null)
   
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -36,19 +41,18 @@ function MapContent() {
     maxLng: 56.00
   }
 
-  // Load Dubai boundary
+  // Load Dubai map image
   useEffect(() => {
-    const loadBoundary = async () => {
-      try {
-        const response = await fetch("/data/dubai-boundary.geojson")
-        const data = await response.json()
-        setDubaiBoundary(data.features[0])
-        console.log("Dubai boundary loaded")
-      } catch (error) {
-        console.error("Error loading boundary:", error)
-      }
+    const img = new Image()
+    img.crossOrigin = "anonymous"
+    img.onload = () => {
+      setDubaiMapImage(img)
+      console.log("Dubai map image loaded")
     }
-    loadBoundary()
+    img.onerror = (e) => {
+      console.error("Failed to load Dubai map image:", e)
+    }
+    img.src = "/dubai-map.png"
   }, [])
 
   // Load fields coordinates from JSON (fast!)
@@ -61,9 +65,14 @@ function MapContent() {
           throw new Error(`HTTP ${response.status}`)
         }
         const data = await response.json()
-        console.log(`Loaded ${data.length} fields from JSON`)
+        console.log(`Loaded ${data.length} fields`)
         setAllFields(data)
-        toast.success(`✅ Mapa załadowana! ${data.length.toLocaleString()} pól dostępnych.`, { duration: 3000 })
+        
+        // Create a Set of all field IDs - these are all available to purchase
+        const fieldIds = new Set(data.map((f: any) => f.id))
+        setAllFieldIds(fieldIds)
+        
+        toast.success(`✅ Mapa załadowana! ${data.length.toLocaleString()} pól dostępnych do kupienia.`, { duration: 3000 })
       } catch (error) {
         console.error("Error loading fields:", error)
         toast.error("❌ Błąd ładowania mapy pól")
@@ -133,19 +142,32 @@ function MapContent() {
 
   // Handle field selection (defined before handleCanvasClick)
   const handleFieldClick = useCallback((fieldId: number) => {
+    // Check if field exists in our data (all fields in allFieldIds are available)
+    if (!allFieldIds.has(fieldId)) {
+      toast.error("To pole nie istnieje w bazie danych")
+      return
+    }
+    
+    // Check if field is already owned
+    const isOwned = ownedFields.some(f => f.id === fieldId)
+    if (isOwned) {
+      toast.error("To pole jest już zajęte")
+      return
+    }
+    
     // Toggle selection
     setSelectedFields((prev) => {
       if (prev.includes(fieldId)) {
         return prev.filter((id) => id !== fieldId)
       } else {
-        if (prev.length >= 100000) {
-          toast.error("Osiągnięto maksymalną liczbę wybranych pól (100,000)")
+        if (prev.length >= 10000) {
+          toast.error("Osiągnięto maksymalną liczbę wybranych pól (10,000)")
           return prev
         }
         return [...prev, fieldId]
       }
     })
-  }, [])
+  }, [ownedFields, allFieldIds])
 
   // Draw the map
   useEffect(() => {
@@ -158,7 +180,7 @@ function MapContent() {
     const width = canvas.width
     const height = canvas.height
 
-    // Clear canvas with white background
+    // Clear canvas
     ctx.fillStyle = "#ffffff"
     ctx.fillRect(0, 0, width, height)
 
@@ -167,139 +189,119 @@ function MapContent() {
     ctx.translate(offset.x, offset.y)
     ctx.scale(scale, scale)
 
-    // Draw Dubai boundary polygon (prawdziwy kształt)
-    if (dubaiBoundary && dubaiBoundary.geometry) {
-      const coords = dubaiBoundary.geometry.coordinates[0]
-      
-      ctx.fillStyle = "#f0fdf4" // Light green background for Dubai
-      ctx.strokeStyle = "#000000"
-      ctx.lineWidth = 3 / scale
-      
-      ctx.beginPath()
-      coords.forEach((point: number[], index: number) => {
-        const { x, y } = latLngToCanvas(point[1], point[0], width, height)
-        if (index === 0) {
-          ctx.moveTo(x, y)
-        } else {
-          ctx.lineTo(x, y)
-        }
-      })
-      ctx.closePath()
-      ctx.fill()
-      ctx.stroke()
+    // Draw Dubai map image as background (fit to canvas)
+    if (dubaiMapImage) {
+      ctx.drawImage(dubaiMapImage, 0, 0, width, height)
     } else {
-      // Fallback - prostokąt
-      ctx.fillStyle = "#f9fafb"
+      // Fallback - show loading message
+      ctx.fillStyle = "#f0f0f0"
       ctx.fillRect(0, 0, width, height)
-      ctx.strokeStyle = "#000000"
-      ctx.lineWidth = 3 / scale
-      ctx.strokeRect(0, 0, width, height)
+      ctx.fillStyle = "#000000"
+      ctx.font = "24px sans-serif"
+      ctx.textAlign = "center"
+      ctx.fillText("Ładowanie mapy...", width / 2, height / 2)
     }
 
-    // Draw visible grid (zawsze widoczna)
-    ctx.strokeStyle = "#e5e7eb"
-    ctx.lineWidth = 1 / scale
+    // Draw grid - simple 100x100
+    const gridSize = 100
+    const cellWidth = width / gridSize
+    const cellHeight = height / gridSize
     
-    // Siatka 100x100 (widoczne podział)
-    const gridCountX = 100
-    const gridCountY = 100
-    const gridStepX = width / gridCountX
-    const gridStepY = height / gridCountY
+    // FIRST: Draw entire grid as unavailable (gray)
+    for (let row = 0; row < gridSize; row++) {
+      for (let col = 0; col < gridSize; col++) {
+        const x = col * cellWidth
+        const y = row * cellHeight
+        
+        // Gray background for all grid cells (unavailable)
+        ctx.fillStyle = "rgba(156, 163, 175, 0.08)" // gray-400 with very light opacity
+        ctx.fillRect(x, y, cellWidth, cellHeight)
+        
+        // Very light grid lines
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.02)"
+        ctx.lineWidth = 0.2 / scale
+        ctx.strokeRect(x, y, cellWidth, cellHeight)
+      }
+    }
     
-    for (let x = 0; x <= gridCountX; x++) {
-      const xPos = x * gridStepX
-      ctx.beginPath()
-      ctx.moveTo(xPos, 0)
-      ctx.lineTo(xPos, height)
-      ctx.stroke()
-    }
-    for (let y = 0; y <= gridCountY; y++) {
-      const yPos = y * gridStepY
-      ctx.beginPath()
-      ctx.moveTo(0, yPos)
-      ctx.lineTo(width, yPos)
-      ctx.stroke()
-    }
-
-    // Draw darker grid every 10 lines
-    ctx.strokeStyle = "#9ca3af"
-    ctx.lineWidth = 2 / scale
-    for (let x = 0; x <= gridCountX; x += 10) {
-      const xPos = x * gridStepX
-      ctx.beginPath()
-      ctx.moveTo(xPos, 0)
-      ctx.lineTo(xPos, height)
-      ctx.stroke()
-    }
-    for (let y = 0; y <= gridCountY; y += 10) {
-      const yPos = y * gridStepY
-      ctx.beginPath()
-      ctx.moveTo(0, yPos)
-      ctx.lineTo(width, yPos)
-      ctx.stroke()
-    }
+    // THEN: Draw available fields (from allFields) as blue
+    allFields.forEach((field) => {
+      const x = field.col * cellWidth
+      const y = field.row * cellHeight
+      
+      const isOwned = ownedFields.some(f => f.id === field.id)
+      const isSelected = selectedFields.includes(field.id)
+      
+      // Skip if owned or selected (they will be drawn later)
+      if (isOwned || isSelected) return
+      
+      // Available fields - clear blue color
+      ctx.fillStyle = "rgba(59, 130, 246, 0.25)" // blue with medium opacity
+      ctx.fillRect(x, y, cellWidth, cellHeight)
+      
+      // Blue border for available fields
+      ctx.strokeStyle = "rgba(59, 130, 246, 0.3)"
+      ctx.lineWidth = 0.4 / scale
+      ctx.strokeRect(x, y, cellWidth, cellHeight)
+    })
 
     // Draw owned fields (tylko zajęte pola)
     ownedFields.forEach((field) => {
-      const coords = field.coordinates as FieldCoordinates
+      const fieldData = allFields.find((f: any) => f.id === field.id)
+      if (!fieldData) return
       
-      const topLeft = latLngToCanvas(coords.maxLat, coords.minLng, width, height)
-      const bottomRight = latLngToCanvas(coords.minLat, coords.maxLng, width, height)
-      
-      const fieldWidth = bottomRight.x - topLeft.x
-      const fieldHeight = bottomRight.y - topLeft.y
+      const x = fieldData.col * cellWidth
+      const y = fieldData.row * cellHeight
+      const fieldWidth = cellWidth
+      const fieldHeight = cellHeight
 
       // Jeśli pole ma obrazek, narysuj go
       if (field.imageUrl && loadedImages.has(field.imageUrl)) {
         const img = loadedImages.get(field.imageUrl)!
         try {
           ctx.save()
-          ctx.drawImage(img, topLeft.x, topLeft.y, fieldWidth, fieldHeight)
+          ctx.drawImage(img, x, y, fieldWidth, fieldHeight)
           ctx.strokeStyle = "#10b981" // Green border  
           ctx.lineWidth = 2 / scale
-          ctx.strokeRect(topLeft.x, topLeft.y, fieldWidth, fieldHeight)
+          ctx.strokeRect(x, y, fieldWidth, fieldHeight)
           ctx.restore()
         } catch (e) {
           console.error(`Error drawing image for field #${field.id}:`, e)
           // Fallback to colored rectangle
           ctx.fillStyle = "#10b981"
-          ctx.fillRect(topLeft.x, topLeft.y, fieldWidth, fieldHeight)
+          ctx.fillRect(x, y, fieldWidth, fieldHeight)
         }
       } else if (field.imageUrl) {
         // Image is loading or failed - show green temporarily
         ctx.fillStyle = "#10b981"
         ctx.strokeStyle = "#059669"
         ctx.lineWidth = 0.5 / scale
-        ctx.fillRect(topLeft.x, topLeft.y, fieldWidth, fieldHeight)
-        ctx.strokeRect(topLeft.x, topLeft.y, fieldWidth, fieldHeight)
+        ctx.fillRect(x, y, fieldWidth, fieldHeight)
+        ctx.strokeRect(x, y, fieldWidth, fieldHeight)
       } else {
         // Zajęte pole bez obrazka (pomarańczowe)
-        ctx.fillStyle = "#f59e0b"
+        ctx.fillStyle = "rgba(245, 158, 11, 0.7)"
         ctx.strokeStyle = "#d97706"
-        ctx.lineWidth = 0.5 / scale
-        ctx.fillRect(topLeft.x, topLeft.y, fieldWidth, fieldHeight)
-        ctx.strokeRect(topLeft.x, topLeft.y, fieldWidth, fieldHeight)
+        ctx.lineWidth = 1 / scale
+        ctx.fillRect(x, y, fieldWidth, fieldHeight)
+        ctx.strokeRect(x, y, fieldWidth, fieldHeight)
       }
     })
 
     // Draw selected fields
     selectedFields.forEach((fieldId) => {
-      const fieldData = allFields.find(f => f.id === fieldId)
+      const fieldData = allFields.find((f: any) => f.id === fieldId)
       if (!fieldData) return
       
-      const coords = fieldData.coordinates
-      const topLeft = latLngToCanvas(coords.maxLat, coords.minLng, width, height)
-      const bottomRight = latLngToCanvas(coords.minLat, coords.maxLng, width, height)
+      const x = fieldData.col * cellWidth
+      const y = fieldData.row * cellHeight
       
-      const fieldWidth = bottomRight.x - topLeft.x
-      const fieldHeight = bottomRight.y - topLeft.y
-      
-      ctx.fillStyle = "#3b82f6" // Blue for selected
+      ctx.fillStyle = "rgba(59, 130, 246, 0.6)" // Blue for selected with transparency
       ctx.strokeStyle = "#2563eb"
-      ctx.lineWidth = 0.5 / scale
+      ctx.lineWidth = 2 / scale
       
-      ctx.fillRect(topLeft.x, topLeft.y, fieldWidth, fieldHeight)
-      ctx.strokeRect(topLeft.x, topLeft.y, fieldWidth, fieldHeight)
+      ctx.fillRect(x, y, cellWidth, cellHeight)
+      ctx.strokeRect(x, y, cellWidth, cellHeight)
     })
 
     // Draw info text
@@ -309,9 +311,9 @@ function MapContent() {
     ctx.fillText("DUBAI - Kliknij aby wybrać pola", width / 2, 30 / scale)
     
     if (allFields.length > 0) {
-      ctx.fillStyle = "#059669"
+      ctx.fillStyle = "#2563eb" // blue-600
       ctx.font = `${16 / scale}px Arial`
-      ctx.fillText(`${allFields.length.toLocaleString()} pól dostępnych`, width / 2, 55 / scale)
+      ctx.fillText(`${allFields.length.toLocaleString()} pól dostępnych do kupienia`, width / 2, 55 / scale)
     }
 
     ctx.restore()
@@ -324,30 +326,36 @@ function MapContent() {
     const canvas = canvasRef.current
     const rect = canvas.getBoundingClientRect()
     
-    // Get click position relative to canvas (accounting for transformations)
-    const canvasX = e.clientX - rect.left
-    const canvasY = e.clientY - rect.top
+    // Get click position relative to canvas element (screen coordinates)
+    const screenX = e.clientX - rect.left
+    const screenY = e.clientY - rect.top
+    
+    // Convert screen coordinates to canvas internal coordinates
+    // This accounts for the canvas being displayed at a different size than its internal resolution
+    const scaleX = canvas.width / rect.width
+    const scaleY = canvas.height / rect.height
+    
+    const canvasX = screenX * scaleX
+    const canvasY = screenY * scaleY
     
     // Remove transformations to get actual position on the untransformed canvas
     const actualX = (canvasX - offset.x) / scale
     const actualY = (canvasY - offset.y) / scale
 
-    console.log("Click at canvas:", canvasX, canvasY, "actual:", actualX, actualY, "scale:", scale, "offset:", offset)
+    console.log("Click at screen:", screenX, screenY, "canvas:", canvasX, canvasY, "actual:", actualX, actualY, "scale:", scale, "offset:", offset)
 
-    // Convert to lat/lng
-    const { lat, lng } = canvasToLatLng(actualX, actualY, canvas.width, canvas.height)
-    console.log("Converted to lat/lng:", lat, lng)
-
-    // Find clicked field from all fields
-    const clickedFieldData = allFields.find((field) => {
-      const coords = field.coordinates
-      return (
-        lat >= coords.minLat &&
-        lat <= coords.maxLat &&
-        lng >= coords.minLng &&
-        lng <= coords.maxLng
-      )
-    })
+    // Simple grid logic - 100x100
+    const gridSize = 100
+    const cellWidth = canvas.width / gridSize
+    const cellHeight = canvas.height / gridSize
+    
+    const col = Math.floor(actualX / cellWidth)
+    const row = Math.floor(actualY / cellHeight)
+    
+    console.log("Clicked cell:", row, col)
+    
+    // Find field by row/col
+    const clickedFieldData = allFields.find((field: any) => field.row === row && field.col === col)
 
     if (clickedFieldData) {
       console.log("Clicked field:", clickedFieldData.id)
@@ -457,7 +465,8 @@ function MapContent() {
     <div className="relative w-full h-full" ref={containerRef}>
       <canvas
         ref={canvasRef}
-        className="w-full h-full cursor-move bg-gray-50"
+        className="w-full h-full cursor-move"
+        style={{ backgroundColor: '#00bfff' }}
         onClick={handleCanvasClick}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
@@ -483,6 +492,13 @@ function MapContent() {
           <ZoomOut className="h-5 w-5" />
         </button>
       </div>
+
+      {/* Selection Export Tool */}
+      <SelectionExport
+        selectedFields={selectedFields}
+        allFields={allFields}
+        onImport={(fields) => setSelectedFields(fields)}
+      />
 
       {/* Selection info panel - Mobile optimized */}
       {selectedFields.length > 0 && !isPaymentModalOpen && (
@@ -536,11 +552,15 @@ function MapContent() {
         <h4 className="font-semibold mb-2 text-gray-900">Legenda:</h4>
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <div className="w-4 h-4 bg-gray-300 rounded"></div>
-            <span className="text-gray-700">Wolne</span>
+            <div className="w-4 h-4 bg-blue-500 opacity-40 rounded border border-blue-400"></div>
+            <span className="text-gray-700">Dostępne do kupienia</span>
           </div>
           <div className="flex items-center gap-2">
-            <div className="w-4 h-4 bg-blue-500 rounded"></div>
+            <div className="w-4 h-4 bg-gray-400 opacity-20 rounded border border-gray-300"></div>
+            <span className="text-gray-700">Niedostępne</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="w-4 h-4 bg-blue-600 rounded"></div>
             <span className="text-gray-700">Wybrane</span>
           </div>
           <div className="flex items-center gap-2">

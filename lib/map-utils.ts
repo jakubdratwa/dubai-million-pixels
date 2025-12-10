@@ -3,6 +3,8 @@ import * as turf from "@turf/turf"
 
 export interface GridCell {
   id: number
+  row: number
+  col: number
   bounds: FieldCoordinates
   isInside: boolean
 }
@@ -45,6 +47,8 @@ export function generateFieldGrid(
       if (isInside) {
         cells.push({
           id: id++,
+          row,
+          col,
           bounds: {
             minLat: cellMinLat,
             maxLat: cellMaxLat,
